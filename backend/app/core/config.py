@@ -23,11 +23,16 @@ class Settings(BaseSettings):
     
     # Application
     DEBUG: bool = True
-    ALLOWED_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
+    ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     
     # Quiz Settings
     DAILY_QUIZ_TIME: str = "09:00"
     QUESTIONS_PER_QUIZ: int = 5
+    
+    @property
+    def allowed_origins_list(self) -> List[str]:
+        """Convert comma-separated origins to list"""
+        return [origin.strip() for origin in self.ALLOWED_ORIGINS.split(",")]
     
     class Config:
         env_file = ".env"

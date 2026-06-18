@@ -60,7 +60,9 @@ async def get_daily_quiz(
         answers = [
             {
                 "id": answer.id,
-                "answer_text": answer.answer_text
+                "answer_text": answer.answer_text,
+                "is_correct": answer.is_correct,
+                "explanation": answer.explanation
             }
             for answer in question.answers
         ]
@@ -124,7 +126,9 @@ async def get_random_quiz(
         answers = [
             {
                 "id": answer.id,
-                "answer_text": answer.answer_text
+                "answer_text": answer.answer_text,
+                "is_correct": answer.is_correct,
+                "explanation": answer.explanation
             }
             for answer in question.answers
         ]
@@ -173,6 +177,8 @@ async def submit_quiz(
     results = []
     correct_count = 0
     total_points_earned = 0
+    total_questions = len(submission.answers)
+    points_per_question = 100 // total_questions if total_questions > 0 else 20  # 20 points for 5 questions
     
     for answer_submission in submission.answers:
         # Get question and correct answer
@@ -193,7 +199,7 @@ async def submit_quiz(
         ).first()
         
         is_correct = submitted_answer and submitted_answer.is_correct
-        points_earned = question.points if is_correct else 0
+        points_earned = points_per_question if is_correct else 0
         
         if is_correct:
             correct_count += 1
@@ -356,5 +362,95 @@ async def get_quiz_stats(
             for cat, total, correct in category_stats
         ]
     }
+
+@router.post("/by-category", response_model=QuizResponse)
+async def get_quiz_by_category(
+    request: QuizRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Get a quiz filtered by category
+    
+    Example categories:
+    - Watson AI
+    - Cloud & Infrastructure
+    - Security
+    - Data & Analytics
+    - Industry Solutions
+    - Sales Skills
+    - Automation & AIOps
+    """
+    # Validate category exists
+    category_exists = db.query(Question).filter(
+        Question.category == request.category,
+        Question.active == True
+    ).first()
+    
+    if not category_exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Category '{request.category}' not found or has no active questions"
+        )
+    
+    # Get questions from specified category
+    query = db.query(Question).filter(
+        Question.category == request.category,
+        Question.active == True
+    )
+    
+    # Apply difficulty filter if specified
+    if request.difficulty:
+        query = query.filter(Question.difficulty == request.difficulty)
+    
+    # Get random questions
+    questions = query.order_by(func.random()).limit(request.num_questions).all()
+    
+    if len(questions) < request.num_questions:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Not enough questions available in category '{request.category}'. Available: {len(questions)}, Requested: {request.num_questions}"
+        )
+    
+    # Generate quiz ID
+    quiz_id = str(uuid.uuid4())
+    
+    # Store quiz info
+    active_quizzes[quiz_id] = {
+        "user_id": current_user.id,
+        "question_ids": [q.id for q in questions],
+        "created_at": datetime.utcnow()
+    }
+    
+    # Format response
+    quiz_questions = []
+    for question in questions:
+        answers = [
+            {
+                "id": answer.id,
+                "answer_text": answer.answer_text,
+                "is_correct": answer.is_correct,
+                "explanation": answer.explanation
+            }
+            for answer in question.answers
+        ]
+        
+        quiz_questions.append(QuizQuestionResponse(
+            id=question.id,
+            question_text=question.question_text,
+            category=question.category,
+            difficulty=question.difficulty,
+            points=question.points,
+            answers=answers
+        ))
+    
+    total_points = sum(q.points for q in questions)
+    
+    return QuizResponse(
+        quiz_id=quiz_id,
+        questions=quiz_questions,
+        total_points=total_points
+    )
+
 
 # Made with Bob

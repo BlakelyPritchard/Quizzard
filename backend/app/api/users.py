@@ -16,7 +16,7 @@ from app.utils.auth import (
 router = APIRouter()
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_user(user: UserCreate, db: Session = Depends(get_db)):
     """Register a new user"""
     # Check if user already exists
@@ -39,19 +39,30 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(db_user)
     
-    return db_user
+    # Create access token
+    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = create_access_token(
+        data={"sub": db_user.email},
+        expires_delta=access_token_expires
+    )
+    
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": UserResponse.from_orm(db_user)
+    }
 
 
 @router.post("/login")
 async def login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
+    user_login: UserLogin,
     db: Session = Depends(get_db)
 ):
     """Login and get access token"""
     # Find user
-    user = db.query(User).filter(User.email == form_data.username).first()
+    user = db.query(User).filter(User.email == user_login.email).first()
     
-    if not user or not verify_password(form_data.password, user.hashed_password):
+    if not user or not verify_password(user_login.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -80,6 +91,7 @@ async def get_current_user_info(
     return current_user
 
 
+@router.get("/stats", response_model=UserStats)
 @router.get("/me/stats", response_model=UserStats)
 async def get_user_stats(
     current_user: User = Depends(get_current_active_user),
@@ -127,5 +139,32 @@ async def get_user_stats(
         badges_earned=badges_earned,
         rank=rank
     )
+
+@router.get("/badges")
+@router.get("/me/badges")
+async def get_user_badges(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """Get current user's badges"""
+    from app.models.badge import UserBadge, Badge
+    
+    user_badges = db.query(UserBadge).filter(
+        UserBadge.user_id == current_user.id
+    ).all()
+    
+    badges = []
+    for ub in user_badges:
+        badge = db.query(Badge).filter(Badge.id == ub.badge_id).first()
+        if badge:
+            badges.append({
+                "id": badge.id,
+                "name": badge.name,
+                "description": badge.description,
+                "icon_emoji": badge.icon_emoji,
+                "earned_at": ub.earned_at
+            })
+    
+    return badges
 
 # Made with Bob
